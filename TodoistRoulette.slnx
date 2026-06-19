@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TodoistRoulette.Core/TodoistRoulette.Core.csproj" />
+    <Project Path="src/TodoistRoulette.WinForms/TodoistRoulette.WinForms.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TodoistRoulette.Tests/TodoistRoulette.Tests.csproj" />
+  </Folder>
+</Solution>
