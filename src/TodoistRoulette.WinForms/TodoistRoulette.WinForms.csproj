@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>Assets\App.ico</ApplicationIcon>
+    <AssemblyName>TodoistRoulette</AssemblyName>
+    <RootNamespace>TodoistRoulette.WinForms</RootNamespace>
+    <Version>1.0.2</Version>
+    <FileVersion>1.0.2.0</FileVersion>
+    <AssemblyVersion>1.0.2.0</AssemblyVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TodoistRoulette.Core\TodoistRoulette.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\App.ico" LogicalName="TodoistRoulette.WinForms.Assets.App.ico" />
+    <EmbeddedResource Include="Assets\Tray.ico" LogicalName="TodoistRoulette.WinForms.Assets.Tray.ico" />
+  </ItemGroup>
+
+</Project>
