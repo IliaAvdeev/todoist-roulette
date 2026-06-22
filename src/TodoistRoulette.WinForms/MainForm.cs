@@ -17,6 +17,8 @@ internal sealed class MainForm : Form
     private const int HtClient = 1;
     private const int HtCaption = 2;
     private const uint ModNoRepeat = 0x4000;
+    private const int DwmwaWindowCornerPreference = 33;
+    private const int DwmwcpRound = 2;
 
     private readonly SettingsStore _settingsStore;
     private readonly ITodoistClient _todoistClient;
@@ -51,6 +53,7 @@ internal sealed class MainForm : Form
     private bool _allowExit;
     private bool _hotkeyRegistered;
     private bool _hotkeyBusy;
+    private bool _dwmRoundingActive;
 
     public MainForm(SettingsStore settingsStore, ITodoistClient todoistClient, TaskSelector taskSelector, StartupRegistration startupRegistration)
     {
@@ -104,10 +107,29 @@ internal sealed class MainForm : Form
         }
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        try
+        {
+            int pref = DwmwcpRound;
+            _dwmRoundingActive = DwmSetWindowAttribute(Handle, DwmwaWindowCornerPreference, ref pref, sizeof(int)) == 0;
+        }
+        catch
+        {
+            _dwmRoundingActive = false;
+        }
+
+        if (_dwmRoundingActive)
+        {
+            Region = null;
+        }
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (WindowState == FormWindowState.Minimized || ClientSize.Width <= 1 || ClientSize.Height <= 1)
+        if (_dwmRoundingActive || WindowState == FormWindowState.Minimized || ClientSize.Width <= 1 || ClientSize.Height <= 1)
         {
             return;
         }
@@ -856,7 +878,7 @@ internal sealed class MainForm : Form
         var windowButtonSize = 28;
         var right = clientWidth - pad;
         _closeButton.SetBounds(right - windowButtonSize, topControlY, windowButtonSize, windowButtonSize);
-        right -= windowButtonSize;
+        right -= windowButtonSize + AppTheme.Space1;
         _minimizeButton.SetBounds(right - windowButtonSize, topControlY, windowButtonSize, windowButtonSize);
         right -= windowButtonSize + AppTheme.Space1;
         _settingsButton.SetBounds(right - windowButtonSize, topControlY, windowButtonSize, windowButtonSize);
@@ -949,6 +971,11 @@ internal sealed class MainForm : Form
 
     private void ApplyWindowRegion()
     {
+        if (_dwmRoundingActive)
+        {
+            return;
+        }
+
         Region?.Dispose();
         if (WindowState == FormWindowState.Maximized ||
             WindowState == FormWindowState.Minimized ||
@@ -977,4 +1004,7 @@ internal sealed class MainForm : Form
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int pvAttribute, int cbAttribute);
 }
