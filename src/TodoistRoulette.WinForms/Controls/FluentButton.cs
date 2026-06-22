@@ -274,7 +274,7 @@ internal sealed class FluentButton : Button
 
         if (IconGlyph == "\uE921")
         {
-            graphics.DrawLine(pen, centerX - 4.5F, centerY + 2.5F, centerX + 4.5F, centerY + 2.5F);
+            graphics.DrawLine(pen, centerX - 4.5F, centerY, centerX + 4.5F, centerY);
             return true;
         }
 

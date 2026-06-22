@@ -36,7 +36,7 @@ public static class Strings
     public static string FindAnotherTask => T("Найти другую задачу", "Pick another task");
     public static string Open => T("Открыть", "Open");
     public static string OpenTask => T("Открыть задачу", "Open task");
-    public static string Done => T("Выполнено", "Done");
+    public static string Done => T("Выполнить", "Complete");
     public static string MarkDone => T("Отметить выполненной", "Mark as done");
     public static string Online => T("Онлайн", "Online");
     public static string Offline => T("Офлайн", "Offline");
