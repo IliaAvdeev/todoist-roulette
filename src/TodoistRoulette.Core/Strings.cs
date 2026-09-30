@@ -43,6 +43,7 @@ public static class Strings
     public static string TrayClose => T("Закрыть программу", "Exit");
     public static string SyncCache => T("Синхронизировать", "Sync");
     public static string SyncCacheTooltip => T("Синхронизировать с Todoist", "Sync with Todoist");
+    public static string Syncing => T("Синхронизация…", "Syncing…");
 
     // ---- Settings window ----
 

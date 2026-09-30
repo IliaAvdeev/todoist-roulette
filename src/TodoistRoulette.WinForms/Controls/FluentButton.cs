@@ -37,6 +37,15 @@ internal sealed class FluentButton : Button
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string? IconGlyph { get; set; }
 
+    /// <summary>
+    /// Clockwise rotation of the icon glyph in degrees. Non-zero values render the icon
+    /// through GDI+ DrawString (transform-capable) instead of TextRenderer; used to spin
+    /// the sync button's glyph while a refresh is in flight.
+    /// </summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    [Browsable(false)]
+    public float IconRotationDegrees { get; set; }
+
     protected override void OnEnabledChanged(EventArgs e)
     {
         base.OnEnabledChanged(e);
@@ -234,13 +243,7 @@ internal sealed class FluentButton : Button
             return;
         }
 
-        TextRenderer.DrawText(
-            graphics,
-            IconGlyph,
-            AppTheme.IconFont,
-            iconBounds,
-            textColor,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        DrawIconGlyph(graphics, iconBounds, textColor);
 
         if (textSize.Width == 0)
         {
@@ -255,6 +258,41 @@ internal sealed class FluentButton : Button
             textBounds,
             textColor,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+    }
+
+    private void DrawIconGlyph(Graphics graphics, Rectangle bounds, Color textColor)
+    {
+        // TextRenderer ignores world transforms, so the crisp GDI path is kept for the
+        // resting state and rotation switches to a transformed DrawString.
+        if (IconRotationDegrees is < 0.01F and > -0.01F)
+        {
+            TextRenderer.DrawText(
+                graphics,
+                IconGlyph,
+                AppTheme.IconFont,
+                bounds,
+                textColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            return;
+        }
+
+        var state = graphics.Save();
+        try
+        {
+            graphics.TranslateTransform(bounds.Left + bounds.Width / 2F, bounds.Top + bounds.Height / 2F);
+            graphics.RotateTransform(IconRotationDegrees);
+            using var brush = new SolidBrush(textColor);
+            using var format = new StringFormat
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center
+            };
+            graphics.DrawString(IconGlyph, AppTheme.IconFont, brush, 0F, 0F, format);
+        }
+        finally
+        {
+            graphics.Restore(state);
+        }
     }
 
     private bool PaintChromeGlyph(Graphics graphics, Rectangle bounds, Color textColor)

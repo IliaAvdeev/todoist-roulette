@@ -57,14 +57,14 @@ Configure your Todoist API token, global hotkey, and UI language.
 
 ## How It Works
 
-Todoist Roulette fetches your tasks from the Todoist REST API and caches them locally. When you ask for a task, it picks randomly within a priority bucket:
+Todoist Roulette fetches your tasks from the Todoist REST API and caches them locally. When you ask for a task, it walks down a strict priority ladder of buckets, always serving a random task from the highest bucket that still has tasks you have not been shown yet:
 
-1. Tasks assigned to **you** take precedence over unassigned tasks, which take precedence over tasks assigned to others
-2. Within that group, date priority: **overdue → today → nearest future → no date**
-3. A random task is picked from the highest non-empty bucket
-4. The same task is never picked twice in a row if other options exist
+1. First, tasks assigned to **you**: **overdue → due today → due in the future → no date**
+2. Only after all of your tasks have been shown: tasks **not assigned to anyone** (same date order), then tasks assigned to others
+3. Skipping is remembered: once every task in a bucket has been shown, the next bucket down is used — the app never jumps back to the tasks you just skipped
+4. The same task is never shown twice in a row; after every task has been shown once, the cycle starts over from the top bucket
 
-This means overdue and today's tasks always surface before future or undated ones — but the exact task within each bucket is random, so you get variety without losing urgency awareness.
+So if you have a few overdue tasks you keep skipping, pressing "next task" walks you through them once, then moves on to today's tasks, then future ones, then undated ones — instead of serving the same overdue few over and over.
 
 ---
 

@@ -7,8 +7,15 @@ var tests = new (string Name, Action Body)[]
     ("assigned overdue beats all other buckets", AssignedOverdueBeatsOtherBuckets),
     ("unassigned overdue is used after assigned pool is empty", UnassignedOverdueAfterAssignedPoolEmpty),
     ("today beats future inside assignment group", TodayBeatsFuture),
-    ("nearest future beats later future and undated", NearestFutureBeatsLaterAndUndated),
-    ("next task avoids immediate repeat", NextTaskAvoidsImmediateRepeat),
+    ("every future task belongs to the future bucket", AllFutureTasksShareOneBucket),
+    ("undated tasks come after every dated bucket", UndatedTasksComeLast),
+    ("unassigned tasks come after all assigned buckets", UnassignedTasksComeAfterAllAssignedBuckets),
+    ("skipped groups are not revisited until the full cycle completes", SkippedGroupsAreNotRevisited),
+    ("next task never serves the task just shown", NextTaskNeverServesJustShownTask),
+    ("tasks added by a sync become reachable immediately", NewBucketTasksBecomeReachable),
+    ("sync reset clears the skip progression", SyncResetClearsSkipProgression),
+    ("single remaining task is returned even when repeated", SingleRemainingTaskReturned),
+    ("fully completed task list yields no selection", CompletedTaskListYieldsNothing),
     ("selection stays under one second for large cache", SelectionPerformance),
     ("hotkey parsing roundtrips", HotkeyParsingRoundTrips),
     ("default hotkey selector keeps first candidate when free", DefaultHotkeySelectorKeepsFirstCandidate),
@@ -84,7 +91,7 @@ static void AssignedOverdueBeatsOtherBuckets()
         Task("mine-today", today, "me")
     };
 
-    var selected = new TaskSelector().PickNext(tasks, "me", null, today, new Random(1));
+    var selected = new TaskSelector().PickNext(tasks, "me", today, new Random(1));
     AssertEqual("mine-overdue", selected?.Id);
 }
 
@@ -98,7 +105,7 @@ static void UnassignedOverdueAfterAssignedPoolEmpty()
         Task("unassigned-today", today, null)
     };
 
-    var selected = new TaskSelector().PickNext(tasks, "me", null, today, new Random(1));
+    var selected = new TaskSelector().PickNext(tasks, "me", today, new Random(1));
     AssertEqual("unassigned-overdue", selected?.Id);
 }
 
@@ -111,12 +118,14 @@ static void TodayBeatsFuture()
         Task("mine-today", today, "me")
     };
 
-    var selected = new TaskSelector().PickNext(tasks, "me", null, today, new Random(1));
+    var selected = new TaskSelector().PickNext(tasks, "me", today, new Random(1));
     AssertEqual("mine-today", selected?.Id);
 }
 
-static void NearestFutureBeatsLaterAndUndated()
+static void AllFutureTasksShareOneBucket()
 {
+    // The future bucket holds ALL future-dated tasks, not only the nearest date —
+    // after the nearest one is shown, later ones must still come before undated tasks.
     var today = new DateOnly(2026, 4, 26);
     var tasks = new[]
     {
@@ -124,26 +133,178 @@ static void NearestFutureBeatsLaterAndUndated()
         Task("mine-later", today.AddDays(8), "me"),
         Task("mine-nearest", today.AddDays(2), "me")
     };
+    var selector = new TaskSelector();
 
-    var selected = new TaskSelector().PickNext(tasks, "me", null, today, new Random(1));
-    AssertEqual("mine-nearest", selected?.Id);
+    var first = selector.PickNext(tasks, "me", today, new Random(1))!;
+    var second = selector.PickNext(tasks, "me", today, new Random(2))!;
+
+    if (first.Id is not ("mine-nearest" or "mine-later") || second.Id is not ("mine-nearest" or "mine-later"))
+    {
+        throw new InvalidOperationException($"Expected two future tasks, got '{first.Id}' then '{second.Id}'.");
+    }
+
+    AssertEqual(2, new[] { first.Id, second.Id }.Distinct().Count());
 }
 
-static void NextTaskAvoidsImmediateRepeat()
+static void UndatedTasksComeLast()
 {
     var today = new DateOnly(2026, 4, 26);
     var tasks = new[]
     {
-        Task("a", today, "me"),
-        Task("b", today, "me"),
-        Task("c", today, "me")
+        Task("mine-undated", null, "me"),
+        Task("mine-future", today.AddDays(3), "me")
     };
 
-    for (var seed = 0; seed < 30; seed++)
+    var selected = new TaskSelector().PickNext(tasks, "me", today, new Random(1));
+    AssertEqual("mine-future", selected?.Id);
+}
+
+static void UnassignedTasksComeAfterAllAssignedBuckets()
+{
+    // Even an unassigned OVERDUE task waits until every assigned-to-me bucket has been shown.
+    var today = new DateOnly(2026, 4, 26);
+    var tasks = new[]
     {
-        var selected = new TaskSelector().PickNext(tasks, "me", "a", today, new Random(seed));
-        AssertNotEqual("a", selected?.Id);
+        Task("mine-undated", null, "me"),
+        Task("unassigned-overdue", today.AddDays(-1), null)
+    };
+
+    var selected = new TaskSelector().PickNext(tasks, "me", today, new Random(1));
+    AssertEqual("mine-undated", selected?.Id);
+}
+
+static void SkippedGroupsAreNotRevisited()
+{
+    // The core skip-progression rule: pressing "next" past tasks walks DOWN the ladder and
+    // never jumps back to an exhausted bucket — the lone unassigned task is reached only
+    // after every assigned task has been shown.
+    var today = new DateOnly(2026, 4, 26);
+    var tasks = new[]
+    {
+        Task("overdue-1", today.AddDays(-2), "me"),
+        Task("overdue-2", today.AddDays(-1), "me"),
+        Task("overdue-3", today.AddDays(-3), "me"),
+        Task("today-1", today, "me"),
+        Task("today-2", today, "me"),
+        Task("future-1", today.AddDays(5), "me"),
+        Task("unassigned-1", today.AddDays(-9), null)
+    };
+    var selector = new TaskSelector();
+
+    var groups = new List<string>();
+    for (var i = 0; i < tasks.Length; i++)
+    {
+        var picked = selector.PickNext(tasks, "me", today, new Random(i))!;
+        groups.Add(picked.Id.Split('-')[0]);
     }
+
+    AssertEqual("overdue,overdue,overdue,today,today,future,unassigned", string.Join(",", groups));
+}
+
+static void NextTaskNeverServesJustShownTask()
+{
+    // Includes the cycle-restart boundary: once everything has been shown, the ladder starts
+    // over but must still not put the same task back on screen immediately.
+    var today = new DateOnly(2026, 4, 26);
+    var tasks = new[]
+    {
+        Task("overdue-1", today.AddDays(-2), "me"),
+        Task("overdue-2", today.AddDays(-1), "me"),
+        Task("today-1", today, "me"),
+        Task("future-1", today.AddDays(5), "me"),
+        Task("unassigned-1", today.AddDays(-9), null)
+    };
+    var selector = new TaskSelector();
+
+    string? lastId = null;
+    for (var i = 0; i < 40; i++)
+    {
+        var id = selector.PickNext(tasks, "me", today, new Random(i))!.Id;
+        if (string.Equals(id, lastId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Task '{id}' was served twice in a row.");
+        }
+
+        lastId = id;
+    }
+}
+
+static void NewBucketTasksBecomeReachable()
+{
+    // A task that appears in the bucket after a sync must not wait for the deck to drain.
+    var today = new DateOnly(2026, 4, 26);
+    var initial = new[]
+    {
+        Task("a", today.AddDays(-1), "me"),
+        Task("b", today.AddDays(-2), "me")
+    };
+    var selector = new TaskSelector();
+    _ = selector.PickNext(initial, "me", today, new Random(1));
+
+    var grown = initial.Append(Task("c", today.AddDays(-3), "me")).ToArray();
+    var pickedNewTask = false;
+    for (var i = 0; i < 10 && !pickedNewTask; i++)
+    {
+        pickedNewTask = selector.PickNext(grown, "me", today, new Random(i))!.Id == "c";
+    }
+
+    AssertEqual(true, pickedNewTask);
+}
+
+static void SyncResetClearsSkipProgression()
+{
+    // A successful sync wipes the played set: after skipping through overdue and today's
+    // tasks, a Reset must put the ladder back to the top bucket.
+    var today = new DateOnly(2026, 4, 26);
+    var tasks = new[]
+    {
+        Task("overdue-1", today.AddDays(-2), "me"),
+        Task("overdue-2", today.AddDays(-1), "me"),
+        Task("today-1", today, "me")
+    };
+    var selector = new TaskSelector();
+
+    var preReset = new List<string>();
+    for (var i = 0; i < 3; i++)
+    {
+        preReset.Add(selector.PickNext(tasks, "me", today, new Random(i))!.Id);
+    }
+
+    // Both overdue tasks were skipped, so the ladder moved on to today's bucket.
+    if (preReset[2] != "today-1")
+    {
+        throw new InvalidOperationException($"Expected the ladder to reach today's bucket, got '{preReset[2]}'.");
+    }
+
+    selector.Reset();
+
+    var postReset = selector.PickNext(tasks, "me", today, new Random(3))!;
+    if (postReset.Id is not ("overdue-1" or "overdue-2"))
+    {
+        throw new InvalidOperationException($"Expected an overdue task after sync reset, got '{postReset.Id}'.");
+    }
+}
+
+static void SingleRemainingTaskReturned()
+{
+    var today = new DateOnly(2026, 4, 26);
+    var tasks = new[] { Task("only", today, "me") };
+    var selector = new TaskSelector();
+
+    // The deck must never dead-end when it is the only task.
+    for (var seed = 0; seed < 10; seed++)
+    {
+        var selected = selector.PickNext(tasks, "me", today, new Random(seed));
+        AssertEqual("only", selected?.Id);
+    }
+}
+
+static void CompletedTaskListYieldsNothing()
+{
+    var today = new DateOnly(2026, 4, 26);
+    var tasks = new[] { new TodoistTaskItem("t1", "t1", today, null, IsCompleted: true) };
+
+    AssertEqual(null, new TaskSelector().PickNext(tasks, "me", today, new Random(1)));
 }
 
 static void SelectionPerformance()
@@ -155,10 +316,20 @@ static void SelectionPerformance()
         .ToArray();
 
     var start = DateTime.UtcNow;
-    var selected = new TaskSelector().PickNext(tasks, "me", null, today, new Random(1));
+    var selector = new TaskSelector();
+    TodoistTaskItem? selected = null;
+    for (var i = 0; i < 100; i++)
+    {
+        selected = selector.PickNext(tasks, "me", today, new Random(i));
+    }
+
     var elapsed = DateTime.UtcNow - start;
 
-    AssertEqual("winner", selected?.Id);
+    if (selected is null)
+    {
+        throw new InvalidOperationException("No task was picked from a large cache.");
+    }
+
     if (elapsed >= TimeSpan.FromSeconds(1))
     {
         throw new InvalidOperationException($"Selection took {elapsed.TotalMilliseconds:N0} ms.");
@@ -761,14 +932,6 @@ static void AssertEqual<T>(T expected, T actual)
     if (!EqualityComparer<T>.Default.Equals(expected, actual))
     {
         throw new InvalidOperationException($"Expected '{expected}', got '{actual}'.");
-    }
-}
-
-static void AssertNotEqual<T>(T unexpected, T actual)
-{
-    if (EqualityComparer<T>.Default.Equals(unexpected, actual))
-    {
-        throw new InvalidOperationException($"Did not expect '{unexpected}'.");
     }
 }
 
