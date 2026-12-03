@@ -582,7 +582,7 @@ static void TodoistClientReadsApiV1PagedTaskResults()
         request =>
         {
             AssertAuthorization(request, token);
-            AssertEqual("/sync/v9/sync", request.RequestUri?.AbsolutePath);
+            AssertEqual("/api/v1/sync", request.RequestUri?.AbsolutePath);
             return Json(HttpStatusCode.OK, "{\"user\":{\"id\":\"me\"}}");
         });
     var client = new TodoistRestClient(new HttpClient(handler));

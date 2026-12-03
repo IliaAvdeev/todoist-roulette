@@ -20,7 +20,7 @@ public sealed class TodoistRestClient : ITodoistClient
 {
     private static readonly Uri TasksEndpoint = new("https://api.todoist.com/api/v1/tasks");
     private static readonly Uri ProjectsEndpoint = new("https://api.todoist.com/api/v1/projects");
-    private static readonly Uri SyncEndpoint = new("https://api.todoist.com/sync/v9/sync");
+    private static readonly Uri SyncEndpoint = new("https://api.todoist.com/api/v1/sync");
     private const int TasksPageLimit = 200;
     private readonly HttpClient _httpClient;
 
