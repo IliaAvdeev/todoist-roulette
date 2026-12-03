@@ -9,7 +9,8 @@ var tests = new (string Name, Action Body)[]
     ("today beats future inside assignment group", TodayBeatsFuture),
     ("every future task belongs to the future bucket", AllFutureTasksShareOneBucket),
     ("undated tasks come after every dated bucket", UndatedTasksComeLast),
-    ("unassigned tasks come after all assigned buckets", UnassignedTasksComeAfterAllAssignedBuckets),
+    ("unassigned tasks come after all own buckets within a date rank", DateUrgencyBeatsAssignmentGroup),
+    ("assigned future task does not overtake own unassigned overdue work", AssignedFutureDoesNotOvertakeOverdueWork),
     ("skipped groups are not revisited until the full cycle completes", SkippedGroupsAreNotRevisited),
     ("next task never serves the task just shown", NextTaskNeverServesJustShownTask),
     ("tasks added by a sync become reachable immediately", NewBucketTasksBecomeReachable),
@@ -159,9 +160,10 @@ static void UndatedTasksComeLast()
     AssertEqual("mine-future", selected?.Id);
 }
 
-static void UnassignedTasksComeAfterAllAssignedBuckets()
+static void DateUrgencyBeatsAssignmentGroup()
 {
-    // Even an unassigned OVERDUE task waits until every assigned-to-me bucket has been shown.
+    // Date urgency is primary: an overdue task nobody is assigned to still goes before the
+    // user's own undated task — ownership only orders tasks inside one date bucket.
     var today = new DateOnly(2026, 4, 26);
     var tasks = new[]
     {
@@ -170,14 +172,53 @@ static void UnassignedTasksComeAfterAllAssignedBuckets()
     };
 
     var selected = new TaskSelector().PickNext(tasks, "me", today, new Random(1));
-    AssertEqual("mine-undated", selected?.Id);
+    AssertEqual("unassigned-overdue", selected?.Id);
+}
+
+static void AssignedFutureDoesNotOvertakeOverdueWork()
+{
+    // Regression: a task assigned to the current user next month must not jump ahead of
+    // his own overdue or due-today work (unassigned personal tasks included).
+    var today = new DateOnly(2026, 4, 26);
+    var tasks = new[]
+    {
+        Task("mine-next-month", today.AddDays(30), "me"),
+        Task("unassigned-overdue-1", today.AddDays(-5), null),
+        Task("unassigned-overdue-2", today.AddDays(-2), null),
+        Task("unassigned-today-1", today, null),
+        Task("unassigned-today-2", today, null)
+    };
+    var selector = new TaskSelector();
+
+    var order = new List<string>();
+    for (var i = 0; i < tasks.Length; i++)
+    {
+        order.Add(selector.PickNext(tasks, "me", today, new Random(i))!.Id);
+    }
+
+    var expected = new[]
+    {
+        "overdue", "overdue", "today", "today", "future"
+    };
+
+    var buckets = order.Select(id => id switch
+    {
+        _ when id.StartsWith("unassigned-overdue") => "overdue",
+        _ when id.StartsWith("unassigned-today") => "today",
+        _ => "future"
+    }).ToArray();
+
+    if (!buckets.SequenceEqual(expected))
+    {
+        throw new InvalidOperationException($"Expected overdue/today work first, got '{string.Join(",", order)}'.");
+    }
 }
 
 static void SkippedGroupsAreNotRevisited()
 {
     // The core skip-progression rule: pressing "next" past tasks walks DOWN the ladder and
-    // never jumps back to an exhausted bucket — the lone unassigned task is reached only
-    // after every assigned task has been shown.
+    // never jumps back to an exhausted bucket. Date urgency comes first, so the overdue
+    // unassigned task follows the overdue own tasks and precedes today's own tasks.
     var today = new DateOnly(2026, 4, 26);
     var tasks = new[]
     {
@@ -198,7 +239,7 @@ static void SkippedGroupsAreNotRevisited()
         groups.Add(picked.Id.Split('-')[0]);
     }
 
-    AssertEqual("overdue,overdue,overdue,today,today,future,unassigned", string.Join(",", groups));
+    AssertEqual("overdue,overdue,overdue,unassigned,today,today,future", string.Join(",", groups));
 }
 
 static void NextTaskNeverServesJustShownTask()

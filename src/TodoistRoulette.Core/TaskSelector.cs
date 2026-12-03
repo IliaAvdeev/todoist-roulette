@@ -2,9 +2,11 @@ namespace TodoistRoulette.Core;
 
 /// <summary>
 /// Walks down a strict priority ladder of buckets, serving a random task from the highest
-/// bucket that still has tasks the user has not been shown yet:
-/// assigned to me: overdue → due today → due in the future → no date; then tasks not
-/// assigned to anyone (same date order), then tasks assigned to others.
+/// bucket that still has tasks the user has not been shown yet.
+/// Date urgency is the primary criterion: overdue → due today → due in the future → no date.
+/// Within one date bucket tasks assigned to the current user come first, then tasks not
+/// assigned to anyone; tasks assigned to other people are the last resort, after every
+/// own or unassigned task regardless of its date.
 /// Skipping is remembered: pressing "next task" past a task marks it as shown, and once
 /// every task of a bucket has been shown the next bucket down is used — the app does not
 /// jump back to the tasks that were just skipped. A task is never served twice in a row;
@@ -13,6 +15,7 @@ namespace TodoistRoulette.Core;
 public sealed class TaskSelector
 {
     private const int DateBucketCount = 4; // overdue, today, future, no date
+    private const int OtherPeopleBaseRank = 2 * DateBucketCount;
 
     private readonly HashSet<string> _playedIds = new(StringComparer.Ordinal);
     private string? _lastServedId;
@@ -98,9 +101,11 @@ public sealed class TaskSelector
         return best;
     }
 
-    // Flat priority ladder. 0-3: assigned to the current user (overdue, today, future, no
-    // date); 4-7: unassigned; 8-11: assigned to someone else. A lower rank is served first,
-    // and a bucket is only left once all of its tasks have been shown.
+    // Date urgency dominates the ladder; the assignee only orders tasks inside one date bucket.
+    // 0-7: own or unassigned tasks — <see cref="DateBucketCount"/> buckets (overdue, today,
+    // future, no date), each split into "assigned to me" then "unassigned". 8-11: tasks
+    // assigned to someone else, in the same date order, after everything else. A lower rank is
+    // served first, and a bucket is only left once all of its tasks have been shown.
     private static int BucketRank(TodoistTaskItem task, string? currentUserId, DateOnly today)
     {
         var dateRank = task.DueDate switch
@@ -111,14 +116,15 @@ public sealed class TaskSelector
             _ => 2
         };
 
-        if (!string.IsNullOrWhiteSpace(currentUserId) &&
-            string.Equals(task.AssigneeId, currentUserId, StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(task.AssigneeId) &&
+            !string.Equals(task.AssigneeId, currentUserId, StringComparison.Ordinal))
         {
-            return dateRank;
+            // Someone else's task — always after the user's own and unassigned work.
+            return OtherPeopleBaseRank + dateRank;
         }
 
-        return string.IsNullOrWhiteSpace(task.AssigneeId)
-            ? DateBucketCount + dateRank
-            : 2 * DateBucketCount + dateRank;
+        var assignedToMe = !string.IsNullOrWhiteSpace(currentUserId) &&
+                           string.Equals(task.AssigneeId, currentUserId, StringComparison.Ordinal);
+        return dateRank * 2 + (assignedToMe ? 0 : 1);
     }
 }
