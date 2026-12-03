@@ -19,6 +19,8 @@ internal sealed class MainForm : Form
     private const uint ModNoRepeat = 0x4000;
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwcpRound = 2;
+    private const string SyncGlyph = "\uE895";
+    private const string SyncDoneGlyph = "\uE73E";
 
     private readonly SettingsStore _settingsStore;
     private readonly ITodoistClient _todoistClient;
@@ -32,7 +34,7 @@ internal sealed class MainForm : Form
     private readonly NotifyIcon _notifyIcon;
     private readonly FluentButton _openButton = new() { Variant = FluentButtonVariant.Primary, IconGlyph = "\uE768" };
     private readonly FluentButton _nextButton = new() { Variant = FluentButtonVariant.Secondary, IconGlyph = "\uE893" };
-    private readonly FluentButton _syncButton = new() { Variant = FluentButtonVariant.Secondary, IconGlyph = "\uE895" };
+    private readonly FluentButton _syncButton = new() { Variant = FluentButtonVariant.Secondary, IconGlyph = SyncGlyph };
     private readonly FluentButton _completeButton = new() { Variant = FluentButtonVariant.SuccessTonal, IconGlyph = "\uE73E" };
     private readonly FluentButton _settingsButton = new() { Variant = FluentButtonVariant.Ghost, IconGlyph = "\uE713" };
     private readonly FluentButton _minimizeButton = new() { Variant = FluentButtonVariant.Ghost, IconGlyph = "\uE921" };
@@ -54,6 +56,10 @@ internal sealed class MainForm : Form
     private bool _hotkeyRegistered;
     private bool _hotkeyBusy;
     private bool _dwmRoundingActive;
+    private readonly System.Windows.Forms.Timer _syncSpinTimer = new() { Interval = 33 };
+    private readonly System.Windows.Forms.Timer _syncDoneTimer = new() { Interval = 1200 };
+    private float _syncIconAngle;
+    private bool _syncIndicatorActive;
 
     public MainForm(SettingsStore settingsStore, ITodoistClient todoistClient, TaskSelector taskSelector, StartupRegistration startupRegistration)
     {
@@ -82,6 +88,24 @@ internal sealed class MainForm : Form
 
         _notifyIcon = BuildTrayIcon();
         BuildCompactUi();
+
+        // Sync button feedback: the glyph spins while a refresh is in flight; on success it
+        // briefly flashes a check mark so the completion is visible, not just the spin stop.
+        _syncSpinTimer.Tick += (_, _) =>
+        {
+            _syncIconAngle = (_syncIconAngle + 9F) % 360F;
+            _syncButton.IconRotationDegrees = _syncIconAngle;
+            _syncButton.Invalidate();
+        };
+        _syncDoneTimer.Tick += (_, _) =>
+        {
+            _syncDoneTimer.Stop();
+            if (!_syncIndicatorActive)
+            {
+                _syncButton.IconGlyph = SyncGlyph;
+                _syncButton.Invalidate();
+            }
+        };
 
         // Apply the Windows app theme before the first layout/paint, then keep it in sync.
         _themeWatcher = new WindowsThemeWatcher(RepaintForTheme);
@@ -179,6 +203,8 @@ internal sealed class MainForm : Form
 
             UnregisterConfiguredHotkey();
             _notifyIcon.Dispose();
+            _syncSpinTimer.Dispose();
+            _syncDoneTimer.Dispose();
             _themeWatcher?.Dispose();
             _themeWatcher = null;
         }
@@ -461,7 +487,55 @@ internal sealed class MainForm : Form
 
     private void SyncButton_Click(object? sender, EventArgs e)
     {
+        if (_syncIndicatorActive)
+        {
+            return;
+        }
+
+        StartSyncIndicator();
         RefreshTasksInBackground();
+    }
+
+    private void StartSyncIndicator()
+    {
+        _syncIndicatorActive = true;
+        _syncDoneTimer.Stop();
+        _syncButton.Enabled = false;
+        _syncButton.IconGlyph = SyncGlyph;
+        _syncButton.IconRotationDegrees = _syncIconAngle = 0F;
+        _syncButton.Invalidate();
+        _syncSpinTimer.Start();
+        ShowSyncingStatus();
+    }
+
+    private void StopSyncIndicator(bool succeeded)
+    {
+        if (!_syncIndicatorActive)
+        {
+            return;
+        }
+
+        _syncIndicatorActive = false;
+        _syncSpinTimer.Stop();
+        _syncButton.Enabled = true;
+        _syncButton.IconRotationDegrees = 0F;
+        _syncButton.IconGlyph = succeeded ? SyncDoneGlyph : SyncGlyph;
+        _syncButton.Invalidate();
+        if (succeeded)
+        {
+            _syncDoneTimer.Start();
+        }
+    }
+
+    private void ShowSyncingStatus()
+    {
+        _statusLabel.IsOpen = false;
+        _statusLabel.Text = Strings.Syncing;
+        _statusLabel.Invalidate();
+        if (IsHandleCreated && WindowState == FormWindowState.Normal)
+        {
+            ApplyResponsiveLayout();
+        }
     }
 
     private async void OpenButton_Click(object? sender, EventArgs e)
@@ -559,7 +633,7 @@ internal sealed class MainForm : Form
         }
 
         var today = DateOnly.FromDateTime(DateTime.Now);
-        var selected = _taskSelector.PickNext(tasks, userId, _currentTask?.Id, today);
+        var selected = _taskSelector.PickNext(tasks, userId, today);
         if (selected is null)
         {
             SetStatus(ConnectionSignal.Neutral);
@@ -612,16 +686,20 @@ internal sealed class MainForm : Form
                 {
                     // The most recent refresh succeeded → connection is online.
                     _lastRefreshOk = true;
+                    // Fresh cache → fresh skip progression: pick from the top of the ladder again.
+                    _taskSelector.Reset();
                     if (_currentTask is null)
                     {
                         _ = PickNextAsync(openImmediately: false);
                     }
 
                     UpdateFooter();
+                    StopSyncIndicator(succeeded: true);
                 });
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                // Superseded by a newer refresh; that one settles the sync indicator instead.
             }
             catch (Exception ex) when (ex is TodoistApiException or HttpRequestException or TaskCanceledException)
             {
@@ -629,6 +707,7 @@ internal sealed class MainForm : Form
                 {
                     _lastRefreshOk = false;
                     SetStatus(ConnectionSignal.Offline);
+                    StopSyncIndicator(succeeded: false);
                 });
             }
         }, cancellationToken);
