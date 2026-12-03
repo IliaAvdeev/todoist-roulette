@@ -688,10 +688,9 @@ internal sealed class MainForm : Form
                     _lastRefreshOk = true;
                     // Fresh cache → fresh skip progression: pick from the top of the ladder again.
                     _taskSelector.Reset();
-                    if (_currentTask is null)
-                    {
-                        _ = PickNextAsync(openImmediately: false);
-                    }
+                    // The task on screen may have been edited in Todoist (due date, assignee,
+                    // completion) or deleted, so it must be re-evaluated against the new cache.
+                    ReconcileCurrentTaskWithCache();
 
                     UpdateFooter();
                     StopSyncIndicator(succeeded: true);
@@ -711,6 +710,47 @@ internal sealed class MainForm : Form
                 });
             }
         }, cancellationToken);
+    }
+
+    // A successful sync can change the card's fate: the task may have been edited (a new due
+    // date, another assignee, completed elsewhere) or removed. Keeping the old record made the
+    // roulette keep offering a task whose date was changed in Todoist until the app restarted.
+    private void ReconcileCurrentTaskWithCache()
+    {
+        IReadOnlyList<TodoistTaskItem> tasks;
+        string? userId;
+        lock (_cacheLock)
+        {
+            tasks = _cachedTasks;
+            userId = _currentUserId;
+        }
+
+        var current = _currentTask;
+        if (current is null)
+        {
+            _ = PickNextAsync(openImmediately: false);
+            return;
+        }
+
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var fresh = tasks.FirstOrDefault(task =>
+            string.Equals(task.Id, current.Id, StringComparison.Ordinal));
+
+        if (fresh is not null && !fresh.IsCompleted &&
+            _taskSelector.IsInTopBucket(fresh, tasks, userId, today))
+        {
+            // Same offer, refreshed data: the title, priority or due date changed, so the card
+            // is redrawn from the snapshot instead of keeping the stale record.
+            _currentTask = fresh;
+            RefreshLabels();
+            return;
+        }
+
+        // The task is gone or no longer belongs to the bucket the ladder serves next — drop it
+        // and deal a new card from the refreshed cache.
+        _currentTask = null;
+        RefreshLabels();
+        _ = PickNextAsync(openImmediately: false);
     }
 
     private void ResetSnapshot()

@@ -31,6 +31,42 @@ public sealed class TaskSelector
         _playedIds.Clear();
     }
 
+    /// <summary>
+    /// Returns true when <paramref name="task"/> belongs to the bucket the ladder would serve
+    /// next — i.e. it is still a valid card after the cache was refreshed. The UI uses this to
+    /// decide whether the on-screen task may stay: a task whose due date or assignee was edited
+    /// in Todoist can drop out of the top bucket and must be replaced instead of being offered
+    /// until the app is restarted. Call after <see cref="Reset"/> with the refreshed snapshot.
+    /// </summary>
+    public bool IsInTopBucket(
+        TodoistTaskItem task,
+        IReadOnlyCollection<TodoistTaskItem> tasks,
+        string? currentUserId,
+        DateOnly today)
+    {
+        ArgumentNullException.ThrowIfNull(tasks);
+
+        if (task.IsCompleted)
+        {
+            return false;
+        }
+
+        var eligible = tasks.Where(static candidate => !candidate.IsCompleted).ToArray();
+        if (eligible.Length == 0)
+        {
+            return false;
+        }
+
+        var bestRank = FindBestRank(eligible, currentUserId, today);
+        if (bestRank == int.MaxValue)
+        {
+            // Mirrors PickNext: every task has been shown, so the ladder restarts from the top.
+            bestRank = MinBucketRank(eligible, currentUserId, today);
+        }
+
+        return bestRank != int.MaxValue && BucketRank(task, currentUserId, today) == bestRank;
+    }
+
     public TodoistTaskItem? PickNext(
         IReadOnlyCollection<TodoistTaskItem> tasks,
         string? currentUserId,
@@ -91,6 +127,21 @@ public sealed class TaskSelector
                 continue;
             }
 
+            var rank = BucketRank(eligible[i], currentUserId, today);
+            if (rank < best)
+            {
+                best = rank;
+            }
+        }
+
+        return best;
+    }
+
+    private static int MinBucketRank(IReadOnlyList<TodoistTaskItem> eligible, string? currentUserId, DateOnly today)
+    {
+        var best = int.MaxValue;
+        for (var i = 0; i < eligible.Count; i++)
+        {
             var rank = BucketRank(eligible[i], currentUserId, today);
             if (rank < best)
             {

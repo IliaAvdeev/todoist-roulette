@@ -15,6 +15,10 @@ var tests = new (string Name, Action Body)[]
     ("next task never serves the task just shown", NextTaskNeverServesJustShownTask),
     ("tasks added by a sync become reachable immediately", NewBucketTasksBecomeReachable),
     ("sync reset clears the skip progression", SyncResetClearsSkipProgression),
+    ("synced task stays offered while it is still in the top bucket", CurrentTaskStaysInTopBucket),
+    ("synced task drops out when its due date moves down the ladder", CurrentTaskDropsOutAfterDueDateMoved),
+    ("sole synced task stays offered even with a later due date", SoleTaskStaysInTopBucket),
+    ("completed synced task is never in the top bucket", CompletedTaskIsNotInTopBucket),
     ("single remaining task is returned even when repeated", SingleRemainingTaskReturned),
     ("fully completed task list yields no selection", CompletedTaskListYieldsNothing),
     ("selection stays under one second for large cache", SelectionPerformance),
@@ -324,6 +328,62 @@ static void SyncResetClearsSkipProgression()
     {
         throw new InvalidOperationException($"Expected an overdue task after sync reset, got '{postReset.Id}'.");
     }
+}
+
+static void CurrentTaskStaysInTopBucket()
+{
+    // After a sync the card may stay only while its bucket is still the one the ladder serves.
+    var today = new DateOnly(2026, 4, 26);
+    var tasks = new[]
+    {
+        Task("overdue", today.AddDays(-2), "me"),
+        Task("today", today, "me")
+    };
+    var selector = new TaskSelector();
+    selector.Reset();
+
+    AssertEqual(true, selector.IsInTopBucket(tasks[0], tasks, "me", today));
+    AssertEqual(false, selector.IsInTopBucket(tasks[1], tasks, "me", today));
+}
+
+static void CurrentTaskDropsOutAfterDueDateMoved()
+{
+    // Regression for the reported bug: a task whose due date was pushed to the future in
+    // Todoist must stop being offered once another task sits in a more urgent bucket.
+    var today = new DateOnly(2026, 4, 26);
+    var tasks = new[]
+    {
+        Task("moved-to-future", today.AddDays(7), "me"),
+        Task("overdue", today.AddDays(-1), "me")
+    };
+    var selector = new TaskSelector();
+    selector.Reset();
+
+    AssertEqual(false, selector.IsInTopBucket(tasks[0], tasks, "me", today));
+    AssertEqual(true, selector.IsInTopBucket(tasks[1], tasks, "me", today));
+}
+
+static void SoleTaskStaysInTopBucket()
+{
+    // No more urgent work exists, so the refreshed task is still the honest offer.
+    var today = new DateOnly(2026, 4, 26);
+    var tasks = new[] { Task("moved-to-future", today.AddDays(7), "me") };
+    var selector = new TaskSelector();
+    selector.Reset();
+
+    AssertEqual(true, selector.IsInTopBucket(tasks[0], tasks, "me", today));
+}
+
+static void CompletedTaskIsNotInTopBucket()
+{
+    // A task completed in Todoist must be replaced, not kept on screen.
+    var today = new DateOnly(2026, 4, 26);
+    var completed = new TodoistTaskItem("done", "done", today, "me", IsCompleted: true);
+    var tasks = new[] { completed, Task("open", today.AddDays(9), "me") };
+    var selector = new TaskSelector();
+    selector.Reset();
+
+    AssertEqual(false, selector.IsInTopBucket(completed, tasks, "me", today));
 }
 
 static void SingleRemainingTaskReturned()
